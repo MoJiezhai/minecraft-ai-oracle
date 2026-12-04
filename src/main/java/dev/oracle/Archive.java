@@ -18,8 +18,16 @@ final class Archive extends SavedData {
     }
     World world = new World();
     String raw;
+    String migrationSource;
     static class World {
-        int version=4;
+        int version=5;
+        Map<UUID,LecternReceipt> lecternReceipts=new HashMap<>();
+        Map<UUID,Goodwill.Gift> pendingGifts=new HashMap<>();
+        Integer initialIntrusion;
+        long runningTicks;
+        Map<String,RegionalLevel> intrusionRegions=new HashMap<>();
+        Map<UUID,SoulReading.Reading> readings=new HashMap<>();
+        LivingHistory.State history=new LivingHistory.State();
         Map<String,List<StoryDivision.Part>> divisions=new HashMap<>();
         Map<String,List<GeographicEvents.Label>> lockedLabels=new HashMap<>();
         Map<String,Landscape.Place> geography=new LinkedHashMap<>();
@@ -37,6 +45,8 @@ final class Archive extends SavedData {
         Integer spawnX, spawnZ;
         Map<String,Region> regions=new LinkedHashMap<>();
     }
+    record LecternReceipt(String tag,String region) {}
+    record RegionalLevel(double value,long updated) {}
     record Plot(String opening,String continuation,String discovery,String testimony,String ending,String title){
         Plot checked(){
             for(String part:List.of(opening,continuation,discovery,testimony,ending))prose(part);
@@ -95,10 +105,11 @@ final class Archive extends SavedData {
         Archive a=new Archive();
         try{
             int version=JsonParser.parseString(input).getAsJsonObject().get("version").getAsInt();
-            require(version>=1 && version<=4);
+            require(version>=1 && version<=5);
             World w=JSON.fromJson(input,World.class);
             if(version<3)Landscape.migrate(w);
-            w.version=4;
+            w.version=5;
+            require(w.history!=null);
             if(w.storyPlace!=null && w.plot==null)w.plot=Plot.legacy(w.storyPlace);
             if(w.plot!=null)w.plot.checked();
             require(w.spawnX!=null && w.spawnZ!=null);
@@ -143,6 +154,7 @@ final class Archive extends SavedData {
                 }
             }
             a.world=w;
+            if(version<5)a.migrationSource=input;
         }catch(RuntimeException e){a.raw=input;}
         return a;
     }

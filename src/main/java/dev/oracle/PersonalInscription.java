@@ -22,7 +22,7 @@ import net.minecraft.world.item.component.WrittenBookContent;
 final class PersonalInscription {
     private static final int DURATION = 80;
     private record Ritual(ServerPlayer owner, InteractionHand bookHand, ItemEntity paper, ItemEntity crystal, OracleOrbit orbit, Vec3 right, boolean keepShard,
-                          String author, String story, int start) {}
+                          String author, String story, String region,int start) {}
     private final Map<UUID,Ritual> active = new HashMap<>();
 
     static InteractionResult interact(Player player) {
@@ -80,7 +80,7 @@ final class PersonalInscription {
         }
         book.shrink(1);
         shard.shrink(1);
-        active.put(p.getUUID(),new Ritual(p,hand,paper,crystal,OracleOrbit.between(paper.position(),crystal.position(),origin.add(forward.scale(1.65)).add(0,0.7,0),forward),right,p.hasInfiniteMaterials() || crystal.getItem().is(OracleMod.ENGRAVED_SHARD),author,story,game.server.getTickCount()));
+        active.put(p.getUUID(),new Ritual(p,hand,paper,crystal,OracleOrbit.between(paper.position(),crystal.position(),origin.add(forward.scale(1.65)).add(0,0.7,0),forward),right,p.hasInfiniteMaterials() || crystal.getItem().is(OracleMod.ENGRAVED_SHARD),author,story,game.regionKey(p.level(),p.getBlockX(),p.getBlockZ()),game.server.getTickCount()));
         p.displayClientMessage(Component.literal("神谕铭刻 · 碎片与神谕已浮起"),true);
     }
     private static ItemEntity offering(ServerPlayer owner,ItemStack stack,Vec3 position) {
@@ -178,7 +178,7 @@ final class PersonalInscription {
             if (ritual.paper().getItem().is(OracleMod.WRITTEN)) material.addAll(OracleMod.sources(ritual.paper().getItem()));
             material.add(text);
             result.set(OracleMod.FRAGMENTS,List.copyOf(material));
-            result.set(OracleMod.REVISION,"inscribe/"+pagesBefore+"/"+UUID.randomUUID());
+            result.set(OracleMod.REVISION,"inscribe/"+pagesBefore+"/"+UUID.randomUUID()+"|"+ritual.region());
             ritual.paper().discard();
             ritual.crystal().discard();
             if (ritual.keepShard()) p.getInventory().placeItemBackInInventory(ritual.crystal().getItem().copy());

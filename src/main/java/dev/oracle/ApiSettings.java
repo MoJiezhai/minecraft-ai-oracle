@@ -16,6 +16,7 @@ import net.minecraft.util.FormattedCharSequence;
 
 public class ApiSettings implements ClientModInitializer {
     public void onInitializeClient() {
+        PhotoClient.register();
         ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
             if (screen instanceof TitleScreen)
                 Screens.getButtons(screen).add(Button.builder(Component.literal("神谕 API 设置"),

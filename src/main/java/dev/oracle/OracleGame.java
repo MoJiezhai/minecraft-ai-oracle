@@ -16,6 +16,9 @@ final class OracleGame {
     final MinecraftServer server;
     final Archive data;
     final Chronicle chronicle;
+    final Goodwill goodwill;
+    final LivingHistory history;
+    final Photographs photos;
     final StoryDivision division=new StoryDivision();
     final Generator generator=new Generator();
     final SoulReading souls=new SoulReading(this);
@@ -27,8 +30,25 @@ final class OracleGame {
         this.server=server;
         var level=server.overworld();
         data=level.getDataStorage().computeIfAbsent(Archive.TYPE);
+        if(data.migrationSource!=null){
+            try{
+                var directory=java.nio.file.Files.createDirectories(server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("ai_oracle/backups"));
+                var backup=java.nio.file.Files.createTempFile(directory,"before-v020-",".tmp");
+                java.nio.file.Files.writeString(backup,data.migrationSource);
+                java.nio.file.Files.move(backup,backup.resolveSibling(backup.getFileName()+".json"),java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                data.migrationSource=null;data.setDirty();
+            }catch(java.io.IOException failure){data.raw=data.migrationSource;}
+        }
+        history=new LivingHistory(this);
+        goodwill=new Goodwill(this);
+        photos=new Photographs(this);
+        if(data.raw==null)history.state.imageStatus.replaceAll((key,status)->"PENDING".equals(status)?"TIMEOUT":status);
         chronicle=new Chronicle(this);
         if(data.raw!=null)return;
+        if(data.world.initialIntrusion==null){
+            data.world.initialIntrusion=history.intrusion();
+            data.setDirty();
+        }
         BlockPos spawn=level.getLevelData().getRespawnData().pos();
         if(data.world.spawnX==null){
             data.world.spawnX=spawn.getX();data.world.spawnZ=spawn.getZ();data.setDirty();
@@ -98,6 +118,7 @@ final class OracleGame {
             try{
                 chronicle.observe(p);
                 var context=new LinkedHashMap<String,Object>();
+                context.put("divineIntrusion",concentration(key));
                 context.put("question",question.strip());
                 context.put("biome",p.level().getBiome(p.blockPosition()).unwrapKey().map(k->k.identifier().toString()).orElse(""));
                 context.put("dimension",r.dimension);
@@ -153,6 +174,7 @@ final class OracleGame {
         var paper=flight.paper();
         division.prepare(this,item);
         paper.setItem(item);
+        increase(flight.key,3);
         if(!flight.reissued){
             OracleMod.dropExperience(p, 4);
             OracleMod.rollManaShard(p);
@@ -200,11 +222,26 @@ final class OracleGame {
     }
     final PersonalInscription inscriptions = new PersonalInscription();
     final BookMerge merges = new BookMerge();
+    double concentration(String key){
+        var world=data.world;
+        var record=world.intrusionRegions.get(key);
+        double base=record==null?Objects.requireNonNullElse(world.initialIntrusion,25):record.value();
+        long since=record==null?0:record.updated();
+        return Math.max(0,base-Math.max(0,world.runningTicks-since)/24000.0);
+    }
+    void increase(String key,double amount){
+        if(data.raw!=null)return;
+        data.world.intrusionRegions.put(key,new Archive.RegionalLevel(Math.min(100,concentration(key)+amount),data.world.runningTicks));
+        data.setDirty();
+    }
     void tick(){
+        chronicle.updateSpeakers();
+        if(data.raw==null){data.world.runningTicks++;data.setDirty();}
         merges.tick(this);
         inscriptions.tick(this);
-        if(data.raw==null)souls.tick();
+        if(data.raw==null){souls.tick();goodwill.tick();}
         if(data.raw!=null)return;
+        history.tick();
         if(!jobs.isEmpty()){
             String key=jobs.keySet().iterator().next();
             Survey job=jobs.remove(key);
@@ -335,6 +372,8 @@ final class OracleGame {
                     current.remove(OracleMod.FRAGMENTS);
                     OracleMod.preparePages(current);
                     if(personal){
+                        int boundary=revision.indexOf('|');
+                        if(boundary>=0)increase(revision.substring(boundary+1),5);
                         int prefix=Integer.parseInt(revision.split("/")[1]);
                         var pages=new ArrayList<>(original.pages().subList(0,prefix));
                         pages.addAll(current.get(content).pages());
@@ -353,6 +392,6 @@ final class OracleGame {
             say(player,"无法开始编写，请检查 AI 配置。原文已保存，打开合册可重试。");
         }
     }
-    void close(){closed=true;souls.close();flights.values().forEach(f->release(f.paper()));flights.clear();}
+    void close(){closed=true;chronicle.chats.clear();chronicle.updateSpeakers();photos.io.shutdown();generator.close();souls.close();flights.values().forEach(f->release(f.paper()));flights.clear();}
 }
 

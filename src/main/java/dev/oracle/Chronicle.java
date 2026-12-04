@@ -1,6 +1,8 @@
 package dev.oracle;
 
 import java.util.*;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.server.dialog.*;
 import net.minecraft.server.dialog.action.*;
 import net.minecraft.server.dialog.input.TextInput;
@@ -33,7 +35,7 @@ final class Chronicle {
             boolean known=discovered.stream().anyMatch(old->id.equals(Landscape.root(world,old)));
             discovered.add(id);
             game.data.setDirty();
-            if(!known)OracleMod.dropExperience(player, 6);
+            if(!known){OracleMod.dropExperience(player, 6);game.history.observe(player,"FIRST_VISIT");}
         }
         if(!id.equals(previous)){
             GeographicEvents.activity(player,player.blockPosition(),"到访",1);
@@ -138,6 +140,12 @@ final class Chronicle {
             if(world.storyPlace==null){
                 long count=r.targets.stream().filter(other->id.equals(place(r,other))).count();
                 if(count<2)continue;
+                boolean allowed=world.history.storyCandidates.computeIfAbsent(id,ignored->{
+                    double strength=game.concentration(key)/100.0;
+                    game.data.setDirty();
+                    return p.getRandom().nextDouble()<0.02+0.78*strength*strength;
+                });
+                if(!allowed)continue;
                 start(key,id,r);
                 return true;
             }
@@ -205,6 +213,37 @@ final class Chronicle {
     }
     final Map<UUID,Chat> chats=new HashMap<>();
 
+    private static final AttributeModifier CHAT_PAUSE = new AttributeModifier(
+        OracleMod.id("conversation_pause"), -1.0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+    private final Set<AbstractVillager> pausedSpeakers = new HashSet<>();
+
+    private void pauseSpeaker(AbstractVillager speaker){
+        if(pausedSpeakers.add(speaker)){
+            var speed=speaker.getAttribute(Attributes.MOVEMENT_SPEED);
+            if(speed!=null)speed.addOrUpdateTransientModifier(CHAT_PAUSE);
+            speaker.getNavigation().stop();
+        }
+    }
+
+    void updateSpeakers(){
+        if(chats.isEmpty() && pausedSpeakers.isEmpty())return;
+        Set<AbstractVillager> active=new HashSet<>();
+        chats.entrySet().removeIf(entry->{
+            var player=game.server.getPlayerList().getPlayer(entry.getKey());
+            if(player==null || !player.isAlive() ||
+                !(player.level().getEntity(entry.getValue().villager) instanceof AbstractVillager speaker) ||
+                !speaker.isAlive() || speaker.distanceToSqr(player)>64)return true;
+            active.add(speaker);
+            return false;
+        });
+        pausedSpeakers.removeIf(speaker->{
+            if(active.contains(speaker))return false;
+            var speed=speaker.getAttribute(Attributes.MOVEMENT_SPEED);
+            if(speed!=null)speed.removeModifier(CHAT_PAUSE.id());
+            return true;
+        });
+    }
+
     static ActionButton button(String label,String command){
         if(!command.contains("$("))return new ActionButton(new CommonButtonData(Component.literal(label),100),Optional.of(new StaticAction(new net.minecraft.network.chat.ClickEvent.RunCommand(command))));
         var template=ParsedTemplate.CODEC.parse(com.mojang.serialization.JsonOps.INSTANCE,
@@ -242,9 +281,12 @@ final class Chronicle {
             text=bookText.toString().strip();
         }
         if(chat==null || !chat.villager.equals(v.getUUID()) || !chat.oracleText.equals(text)){
-            chat=new Chat(v,witness(v),text);
+            var identity=witness(v);
+            game.history.meet(v,identity);
+            chat=new Chat(v,identity,text);
             chats.put(p.getUUID(),chat);
         }
+        pauseSpeaker(v);
         show(p,chat,chat.waiting?chat.witness.name()+"正在想怎么回答……":"","");
     }
 
@@ -297,8 +339,14 @@ final class Chronicle {
         if(local)context.put("clue",hasEvidence || d.finished?world.plot.ending():world.plot.testimony());
         context.put("conversation",List.copyOf(chat.history));
         if(!chat.oracleText.isEmpty())context.put("presentedOracle",chat.oracleText);
+        boolean asksLegend=!chat.oracleText.isEmpty() || question.matches(".*(神谕|神话|传说|线索|见证|英雄|传奇|故事的后续).*");
+        if(!asksLegend) for(String key:List.of("worldLegend","regionalLegend","knownDiscovery","clue","route"))context.remove(key);
+        game.history.context(v.getUUID(),p.getUUID(),context);
+        context.put("divineIntrusion",game.concentration(game.regionKey(p.level(),v.getBlockX(),v.getBlockZ())));
         context.put("question",question);
         try{
+            game.goodwill.context(v,p,context);
+            UUID exchange=UUID.randomUUID();
             var future=game.generator.dialogue(context);
             chat.waiting=true;
             show(p,chat,"你："+question+"\n"+w.name()+"正在想怎么回答……","");
@@ -309,10 +357,12 @@ final class Chronicle {
                     chats.remove(p.getUUID());game.say(p,chat.witness.name()+"已经走远了。");return;
                 }
                 if(error!=null){show(p,chat,Generator.failureMessage(error),question);return;}
+                String goodwill=game.goodwill.complete(v,p,exchange,question,answer.evaluation());
+                game.history.remember(v.getUUID(),p.getUUID(),question,answer.newMemories());
                 chat.history.add("你："+question);
-                chat.history.add(w.name()+"："+answer.reply());
+                chat.history.add(w.name()+"："+answer.reply()+goodwill);
                 if(chat.history.size()>12)chat.history.subList(0,2).clear();
-                if(local && answer.sharedClue() && !d.finished){
+                if(context.containsKey("clue") && answer.sharedClue() && !d.finished){
                     d.told=true;
                     if(!d.evidence.isEmpty()){d.finished=true;d.pendingRegion=null;d.pendingTarget=null;}
                     game.data.setDirty();

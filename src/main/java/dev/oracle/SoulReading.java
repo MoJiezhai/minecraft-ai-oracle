@@ -79,22 +79,78 @@ final class SoulReading {
         profile.baseline = now;
         return true;
     }
+    record Reading(UUID request, Snapshot snapshot, Chapter chapter, net.minecraft.world.InteractionHand hand,String region) {}
     void use(ServerPlayer player, ItemStack stack) {
-        if (game.data.raw != null || player.getCooldowns().isOnCooldown(stack)) return;
-        var profiles = game.data.world.souls;
-        String key = player.getStringUUID();
-        var profile = profiles.getOrDefault(key,new Profile());
-        if (!append(profile,capture(player))) {
-            game.say(player,"尚无新的经历可供回顾，碎片仍在你手中。");
-            return;
-        }
-        var geography=game.data.world.activities.remove(key);
-        if(geography!=null)profile.chapters.getLast().geography=geography;
-        profiles.put(key,profile);
+        if(game.data.raw!=null || player.getCooldowns().isOnCooldown(stack))return;
+        UUID id=player.getUUID();
+        if(pending.containsKey(id) || game.data.world.readings.containsKey(id))return;
+        var profile=game.data.world.souls.getOrDefault(player.getStringUUID(),new Profile());
+        if(profile.next<profile.chapters.size()){game.say(player,"请先领取上一段回顾。");return;}
+        var draft=new Profile();
+        draft.baseline=profile.baseline;
+        draft.lifetime.putAll(profile.lifetime);
+        draft.chapters.addAll(profile.chapters);
+        draft.next=profile.next;
+        var snapshot=capture(player);
+        if(!append(draft,snapshot)){game.say(player,"尚无新的经历可供回顾，碎片仍在你手中。");return;}
+        var chapter=draft.chapters.getLast();
+        var activity=game.data.world.activities.get(player.getStringUUID());
+        if(activity!=null)activity.forEach((place,counts)->chapter.geography.put(place,new TreeMap<>(counts)));
+        var hand=player.getMainHandItem()==stack?net.minecraft.world.InteractionHand.MAIN_HAND:net.minecraft.world.InteractionHand.OFF_HAND;
+        try{
+            var region=game.regionKey(player.level(),player.getBlockX(),player.getBlockZ());
+            var job=generate(player,draft,chapter);
+            pending.put(id,job);
+            game.say(player,"正在回顾这段经历，请将魔力碎片留在手中。");
+            job.whenComplete((story,error)->game.server.execute(()->{
+                pending.remove(id);
+                if(game.closed || game.server.getPlayerList().getPlayer(id)!=player)return;
+                if(error!=null || !player.getItemInHand(hand).is(OracleMod.MANA_SHARD)){
+                    game.say(player,"回顾未完成，碎片和经历已保留。");return;
+                }
+                chapter.story=story.story();chapter.itemId=story.itemId();chapter.shardName=story.name();
+                var reading=new Reading(UUID.randomUUID(),snapshot,chapter,hand,region);
+                game.data.world.readings.put(id,reading);
+                flushArchive();
+                commit(player,reading);
+            }));
+        }catch(Exception failure){game.say(player,"回顾暂时不可用，碎片和经历已保留。");}
+    }
+    private void flushArchive(){
         game.data.setDirty();
-        player.getCooldowns().addCooldown(stack,RITUAL_TICKS);
-        stack.consume(1,player);
-        OracleMod.dropExperience(player, 5);
+        game.server.overworld().getDataStorage().saveAndJoin();
+    }
+    private void savePlayer(ServerPlayer player){
+        ((dev.oracle.mixin.PlayerSaveAccess)game.server.getPlayerList()).oracle$savePlayer(player);
+    }
+    private void commit(ServerPlayer player,Reading reading){
+        var id=player.getUUID();
+        String receipt="oracle_read_"+reading.request();
+        if(!player.getTags().contains(receipt)){
+            var stack=player.getItemInHand(reading.hand());
+            if(!stack.is(OracleMod.MANA_SHARD) || !player.addTag(receipt)){
+                game.data.world.readings.remove(id);flushArchive();return;
+            }
+            player.getCooldowns().addCooldown(stack,RITUAL_TICKS);
+            stack.consume(1,player);
+
+            player.giveExperiencePoints(5);
+            savePlayer(player);
+        }
+        var profile=game.data.world.souls.computeIfAbsent(player.getStringUUID(),ignored->new Profile());
+        var chapter=reading.chapter();
+        if(reading.region()!=null)game.increase(reading.region(),4);
+        profile.chapters.add(chapter);
+        profile.baseline=reading.snapshot();
+        chapter.delta.forEach((key,value)->profile.lifetime.merge(key,value.longValue(),Long::sum));
+        var current=game.data.world.activities.get(player.getStringUUID());
+        if(current!=null)chapter.geography.forEach((place,counts)->{
+            var row=current.get(place);
+            if(row!=null)counts.forEach((key,value)->row.computeIfPresent(key,(k,n)->n>value?n-value:null));
+        });
+        game.data.world.readings.remove(id);
+        flushArchive();
+        player.removeTag(receipt);
         player.displayClientMessage(Component.literal("灵魂离体，往事浮现……"),true);
     }
     static Map<String,Object> narrativeFacts(Profile profile) {
@@ -141,6 +197,8 @@ final class SoulReading {
         if (tick % 20 != 0) return;
         for (ServerPlayer player : game.server.getPlayerList().getPlayers()) {
             UUID id = player.getUUID();
+            var reading=game.data.world.readings.get(id);
+            if(reading!=null)commit(player,reading);
             Profile profile = game.data.world.souls.get(player.getStringUUID());
             if (profile == null || profile.next >= profile.chapters.size() || pending.containsKey(id)) continue;
             Chapter chapter = profile.chapters.get(profile.next);
@@ -159,6 +217,8 @@ final class SoulReading {
                 shard.set(OracleMod.TEXT,chapter.story);
                 shard.set(OracleMod.SOUL_AUTHOR,player.getGameProfile().name());
                 var inventory = player.getInventory();
+                String delivered="oracle_delivered_"+profile.next;
+                if(player.getTags().contains(delivered)){profile.next++;flushArchive();player.removeTag(delivered);continue;}
                 int slot = inventory.getFreeSlot();
                 if (slot < 0) {
                     if (!chapter.waitingForSpace) {
@@ -168,25 +228,20 @@ final class SoulReading {
                     }
                     continue;
                 }
+                if(!player.addTag(delivered))continue;
                 inventory.setItem(slot,shard);
                 inventory.setChanged();
+                savePlayer(player);
                 chapter.waitingForSpace = false;
                 game.say(player,"灵魂回溯 · 第 " + (profile.next + 1) + " 章\n" + chapter.story);
                 profile.next++;
-                game.data.setDirty();
+                flushArchive();player.removeTag(delivered);
                 continue;
             }
             if (tick < retryAt.getOrDefault(id,0)) continue;
             try {
-                var facts=narrativeFacts(profile);
-                List<Object> places=new ArrayList<>();
-                chapter.geography.forEach((placeId,activity)->{
-                    String resolved=placeId.startsWith("chunk:")?game.data.world.terrainCells.get(placeId.substring(6)):placeId;
-                    String name=resolved==null?null:game.data.world.placeNames.get(Landscape.root(game.data.world,resolved));
-                    if(name!=null)places.add(Map.of("地名",name,"本阶段活动",activity));
-                });
-                facts.put("places",places);
-                var job = game.generator.readSoul(facts);
+                var region=game.regionKey(player.level(),player.getBlockX(),player.getBlockZ());
+            var job=generate(player,profile,chapter);
                 pending.put(id,job);
                 job.whenComplete((story,error) -> game.server.execute(() -> {
                     if (game.closed) return;
@@ -202,6 +257,22 @@ final class SoulReading {
                 }));
             } catch (Exception error) { failed(id); }
         }
+    }
+    private CompletableFuture<Generator.Engraving> generate(ServerPlayer player,Profile profile,Chapter chapter) throws Exception{
+        UUID id=player.getUUID();
+                var facts=narrativeFacts(profile);
+                List<Object> places=new ArrayList<>();
+                chapter.geography.forEach((placeId,activity)->{
+                    String resolved=placeId.startsWith("chunk:")?game.data.world.terrainCells.get(placeId.substring(6)):placeId;
+                    String name=resolved==null?null:game.data.world.placeNames.get(Landscape.root(game.data.world,resolved));
+                    if(name!=null)places.add(Map.of("地名",name,"本阶段活动",activity));
+                });
+                facts.put("places",places);
+                var observations=game.history.state.observations.getOrDefault(id,List.of()).stream()
+                    .filter(o->o.capturedAt()>chapter.from && o.capturedAt()<=chapter.to)
+                    .sorted(Comparator.comparingLong(LivingHistory.Observation::sequence).reversed()).limit(12).toList();
+                facts.put("observations",observations);
+                return game.generator.readSoul(facts,game.photos.images(id,observations,6));
     }
     private void failed(UUID id) {
         var player = game.server.getPlayerList().getPlayer(id);

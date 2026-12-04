@@ -83,6 +83,10 @@ public final class GeographicEvents {
         var row=w.activities.computeIfAbsent(player.getStringUUID(),k->new HashMap<>())
             .computeIfAbsent(id,k->new TreeMap<>());
         row.merge(action,n,Long::sum);
+        if(Set.of("放置","交易","移动厘米","击杀","死亡").contains(action)){
+            long count=game.history.state.counters.computeIfAbsent(player.getUUID(),ignored->new HashMap<>()).merge(action,n,Long::sum);
+            if(action.equals("交易") || action.equals("放置") && count>=64)game.history.observe(player,action.equals("交易")?"TRADE":"BUILDING_STAGE");
+        }
         game.data.setDirty();
     }
     public static void award(ServerPlayer player,Stat<?> stat,int amount){

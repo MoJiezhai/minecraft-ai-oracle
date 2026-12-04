@@ -12,7 +12,7 @@ abstract class SleepRewardMixin {
     @Inject(method="wakeUpAllPlayers", at=@At("HEAD"))
     private void rewardCompletedSleep(CallbackInfo ci){
         for(var player:((ServerLevel)(Object)this).players()){
-            if(player.isSleepingLongEnough()) OracleMod.rollManaShard(player);
+            if(player.isSleepingLongEnough()) OracleMod.completedSleep(player);
         }
     }
 }

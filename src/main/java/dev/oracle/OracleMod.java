@@ -35,6 +35,10 @@ public final class OracleMod implements ModInitializer {
         DataComponentType.<java.util.List<String>>builder().persistent(Codec.STRING.listOf()).build());
     static final DataComponentType<String> REVISION=Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,id("pending_revision"),
         DataComponentType.<String>builder().persistent(Codec.STRING).build());
+    static final DataComponentType<java.util.List<String>> CITATIONS=Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,id("citations"),
+        DataComponentType.<java.util.List<String>>builder().persistent(Codec.STRING.listOf()).build());
+    static final DataComponentType<String> DOCUMENT=Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,id("document"),
+        DataComponentType.<String>builder().persistent(Codec.STRING).build());
     static final DataComponentType<String> SOUL_AUTHOR=Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE,id("soul_author"),
         DataComponentType.<String>builder().persistent(Codec.STRING).build());
     static final Item BLANK=item("blank_oracle",Rarity.UNCOMMON,64),WRITTEN=item("written_oracle",Rarity.EPIC,1);
@@ -65,6 +69,13 @@ public final class OracleMod implements ModInitializer {
         if(player.getRandom().nextInt(10)==0)
             player.spawnAtLocation(player.level(),MANA_SHARD);
     }
+    public static void completedSleep(ServerPlayer player){
+        rollManaShard(player);
+        if(game!=null && game.data.raw==null)game.history.dream(player);
+    }
+    static final net.minecraft.world.level.gamerules.GameRule<Integer> INTRUSION =
+        net.fabricmc.fabric.api.gamerule.v1.GameRuleBuilder.forInteger(25).range(0,100)
+            .category(net.minecraft.world.level.gamerules.GameRuleCategory.MISC).buildAndRegister(id("divine_intrusion"));
     static OracleGame game;
     static Item item(String name,Rarity rarity,int stackSize){
         var key=ResourceKey.create(Registries.ITEM,id(name));
@@ -77,6 +88,21 @@ public final class OracleMod implements ModInitializer {
                 return InteractionResult.SUCCESS;
             }
         });
+    }
+    public static void onOracleCraft(ServerPlayer p,net.minecraft.world.inventory.CraftingContainer grid){
+        if(game==null || !new OracleCopy(net.minecraft.world.item.crafting.CraftingBookCategory.MISC).matches(grid.asCraftInput(),p.level()))return;
+        var pos=p.containerMenu instanceof dev.oracle.mixin.CraftAccess table
+            ?table.oracleAccess().evaluate((level,at)->at,p.blockPosition()):p.blockPosition();
+        game.increase(game.regionKey(p.level(),pos.getX(),pos.getZ()),0.5);
+        p.level().sendParticles(net.minecraft.core.particles.ParticleTypes.END_ROD,pos.getX()+0.5,pos.getY()+1.1,pos.getZ()+0.5,9,0.25,0.1,0.25,0.04);
+    }
+    public static void noviceTrade(net.minecraft.world.entity.npc.villager.Villager v,net.minecraft.world.item.trading.MerchantOffers offers){
+        var data=v.getVillagerData();
+        var profession=data.profession();
+        if(data.level()!=1 || !(profession.is(net.minecraft.world.entity.npc.villager.VillagerProfession.CLERIC) || profession.is(net.minecraft.world.entity.npc.villager.VillagerProfession.LIBRARIAN)))return;
+        if(offers.stream().anyMatch(o->o.getResult().is(BLANK)))return;
+        var random=v.getRandom();
+        offers.add(new net.minecraft.world.item.trading.MerchantOffer(new net.minecraft.world.item.trading.ItemCost(Items.EMERALD,1+random.nextInt(2)),new ItemStack(BLANK,3+random.nextInt(3)),12,2,0.05f));
     }
     public static boolean isWrittenOracle(ItemStack item){return item.is(WRITTEN);}
     static void openOracle(ServerPlayer player,InteractionHand hand){
@@ -201,6 +227,13 @@ public final class OracleMod implements ModInitializer {
         return text.isEmpty()?java.util.List.of():java.util.List.of(text.toString().strip());
     }
     @Override public void onInitialize(){
+        OracleCopy.register();
+        LecternEditor.register();
+        PhotoNetwork.register();
+        net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.register((entity,source)->{
+            if(entity instanceof ServerPlayer player && game!=null && game.data.raw==null){game.history.witnessedDeath(player);game.history.observe(player,"DEATH");}
+        });
+        Photographs.commands();
         net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.AFTER.register((level,player,pos,state,entity)->{
             if(player instanceof ServerPlayer sp)GeographicEvents.activity(sp,pos,"挖掘",1);
         });

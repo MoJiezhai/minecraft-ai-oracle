@@ -2,3 +2,21 @@
 endpoint=
 model=
 apiKey=
+visionModel=
+
+# Villager goodwill. Durations are measured in 24000 running server ticks.
+goodwill.enabled=true
+goodwill.baseChance=0.03
+goodwill.maxChance=0.05
+goodwill.rapportBonus=0.02
+goodwill.maxDelta=1
+goodwill.cooldownDays=3
+goodwill.giftWeight=1
+goodwill.discountWeight=1
+goodwill.maxGiftCount=3
+goodwill.minRate=0.05
+goodwill.maxRate=0.15
+goodwill.durationDays=3
+goodwill.maxUses=5
+# Disable an individual gift with its vanilla item path.
+goodwill.item.iron_nugget=true
