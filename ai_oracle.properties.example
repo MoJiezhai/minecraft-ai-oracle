@@ -1,0 +1,4 @@
+# Copy to config/ai_oracle.properties on the server. Use a full chat completions URL.
+endpoint=
+model=
+apiKey=

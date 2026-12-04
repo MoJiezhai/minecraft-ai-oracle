@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "package": "dev.oracle.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["OracleTitleMixin", "OracleDeathMixin", "DeathBookDisplayMixin", "SleepRewardMixin", "GeographyMapMixin", "GeographyLockMixin", "GeographyStatMixin", "GeographyPlacementMixin"],
+  "client": ["OracleBookViewMixin", "SoulCameraMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

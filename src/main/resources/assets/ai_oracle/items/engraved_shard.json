@@ -1,0 +1,6 @@
+{
+  "model": {
+    "type": "minecraft:model",
+    "model": "ai_oracle:item/mana_shard"
+  }
+}

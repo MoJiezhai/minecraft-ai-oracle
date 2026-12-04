@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    "minecraft:paper",
+    "minecraft:ink_sac",
+    "minecraft:feather"
+  ],
+  "result": {
+    "id": "ai_oracle:blank_oracle",
+    "count": 1
+  }
+}

@@ -1,0 +1,5 @@
+.gradle/
+build/
+run/
+config/ai_oracle.properties
+.idea/
